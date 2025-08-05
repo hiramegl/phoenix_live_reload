@@ -49,6 +49,12 @@ defmodule Phoenix.LiveReloader do
     * `:url` - the URL of the live reload socket connection. By default
       it will use the browser's host and port.
 
+    * `:root_tag` - if you are running live-reloading on a micro-frontends app,
+      you may want to specify a different root tag element than the default "body" tag.
+
+    * `:prefix` - if you are running live-reloading on a micro-frontends app,
+      you may want to give a different prefix to each socket connection.
+
     * `:suffix` - if you are running live-reloading on an umbrella app,
       you may want to give a different suffix to each socket connection.
       You can do so with the `:suffix` option:
@@ -123,7 +129,7 @@ defmodule Phoenix.LiveReloader do
   def call(%Plug.Conn{path_info: ["phoenix", "live_reload", "frame" | _suffix]} = conn, _) do
     endpoint = conn.private.phoenix_endpoint
     config = endpoint.config(:live_reload)
-    url = config[:url] || endpoint.path("/phoenix/live_reload/socket#{suffix(endpoint)}")
+    url = config[:url] || endpoint.path("#{prefix(endpoint)}/phoenix/live_reload/socket#{suffix(endpoint)}")
     interval = config[:interval] || 100
     target_window = get_target_window(config[:target_window] || :parent)
     reload_page_on_css_changes? = config[:reload_page_on_css_changes] || false
@@ -152,15 +158,18 @@ defmodule Phoenix.LiveReloader do
     end
   end
 
+  defp root_tag(config), do: Keyword.get(config, :root_tag, "body")
+
   defp before_send_inject_reloader(conn, endpoint, config) do
     register_before_send(conn, fn conn ->
       if conn.resp_body != nil and html?(conn) do
         resp_body = IO.iodata_to_binary(conn.resp_body)
 
-        if has_body?(resp_body) and :code.is_loaded(endpoint) do
-          {head, [last]} = Enum.split(String.split(resp_body, "</body>"), -1)
-          head = Enum.intersperse(head, "</body>")
-          body = [head, reload_assets_tag(conn, endpoint, config), "</body>" | last]
+        root_tag = root_tag(config)
+        if has_body?(resp_body, root_tag) and :code.is_loaded(endpoint) do
+          {head, [last]} = Enum.split(String.split(resp_body, "</#{root_tag}>"), -1)
+          head = Enum.intersperse(head, "</#{root_tag}>")
+          body = [head, reload_assets_tag(conn, endpoint, config), "</#{root_tag}>" | last]
           put_in(conn.resp_body, body)
         else
           conn
@@ -178,10 +187,10 @@ defmodule Phoenix.LiveReloader do
     end
   end
 
-  defp has_body?(resp_body), do: String.contains?(resp_body, "<body")
+  defp has_body?(resp_body, root_tag), do: String.contains?(resp_body, "<#{root_tag}")
 
   defp reload_assets_tag(conn, endpoint, config) do
-    path = conn.private.phoenix_endpoint.path("/phoenix/live_reload/frame#{suffix(endpoint)}")
+    path = conn.private.phoenix_endpoint.path("#{prefix(endpoint)}/phoenix/live_reload/frame#{suffix(endpoint)}")
 
     attrs =
       Keyword.merge(
@@ -225,6 +234,8 @@ defmodule Phoenix.LiveReloader do
     |> to_string()
     |> Plug.HTML.html_escape_to_iodata()
   end
+
+  defp prefix(endpoint), do: endpoint.config(:live_reload)[:prefix] || ""
 
   defp suffix(endpoint), do: endpoint.config(:live_reload)[:suffix] || ""
 
